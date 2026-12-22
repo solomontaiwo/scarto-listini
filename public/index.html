@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="it">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>Scarto · Confronta due listini prezzi CSV per codice articolo</title>
+<meta name="description" content="Trova rincari, ribassi e codici mancanti tra due listini fornitori. Confronto CSV gratuito nel browser con esportazione delle variazioni in euro e percentuale.">
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1060px;padding:24px 5% 60px;background:#f5f5f0;color:#192437;font:16px/1.5 system-ui}
+header,footer,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #ccd1d9;padding-bottom:18px}strong{font-size:24px;letter-spacing:-1px}i{color:#454bdf}h1{font-size:clamp(34px,5vw,58px);letter-spacing:-.055em;line-height:1.04;margin:44px 0 12px}
+small,p{color:#505e72}a{color:#393fc5}button,input,select{font:inherit;max-width:100%}button,select{padding:10px 16px;border:1px solid #d5d9e3;border-radius:9px;background:white;cursor:pointer;color:#303988}
+button:first-child{background:#4146ce;color:white}button:disabled{opacity:.55}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:16px;margin:24px 0 14px}
+label,article{background:white;border:1px solid #d8dce4;padding:20px;border-radius:14px}label{font-weight:650}input{display:block;font-weight:400;margin-top:12px;font-size:14px}
+article{margin-top:22px}div.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td,th{padding:12px 9px;border-bottom:1px solid #eee}th{font-size:13px;color:#526079}td:first-child,th:first-child{text-align:left}tr[data-kind=Aumento] td:last-child{color:#b43916}tr[data-kind=Ribasso] td:last-child{color:#00734e}footer{margin-top:32px;border-top:1px solid #ccd1d9;padding-top:22px}
+</style>
+<header><strong><i>↗↘</i> Scarto</strong><small>Confronto locale · I file restano sul dispositivo</small></header>
+<h1>Quali prezzi sono cambiati?</h1>
+<p>Confronta due listini in euro per codice articolo. Trova rincari, ribassi e prodotti usciti dal catalogo.</p>
+<section><label>01 · Listino precedente<input type="file" id="old" accept=".csv"></label>
+<label>02 · Listino aggiornato<input type="file" id="fresh" accept=".csv"></label></section>
+<div class="bar"><button id="run">Confronta listini</button><button id="demo">Prova con dati di esempio</button></div>
+<p><small>CSV UTF-8 con intestazioni Codice e Prezzo, separatore punto e virgola, virgola o tabulazione. Prezzi senza simbolo € o separatore delle migliaia, massimo due decimali. Usa la stessa unità di misura e lo stesso regime IVA. <a href="esempio.csv" download>Scarica modello</a></small></p>
+<p role="status" id="msg"></p>
+<article hidden id="report">
+<div class="bar"><select aria-label="Filtra variazioni" id="filter"></select><button id="save">Esporta selezione CSV</button></div>
+<div class="scroll"><table><thead><tr><th>Codice</th><th>Prima €</th><th>Ora €</th><th>Δ €</th><th>Δ %</th><th>Esito</th></tr></thead><tbody id="body"></tbody></table></div>
+<small id="count"></small></article>
+<footer><div><b>Il tuo fornitore usa un formato diverso?</b><br><small>Adattamento su misura da 49 €. Indica solo le intestazioni, senza allegati.</small></div>
+<a href="mailto:taiwo.o.solomon@gmail.com?subject=Scarto%20Listini%20-%20preventivo&amp;body=Intestazioni%20del%20listino%3A%20">Chiedi un preventivo ↗</a></footer>
+<script>
+const $=id=>document.getElementById(id)
+const kinds=['Tutti','Aumento','Ribasso','Nuovo','Assente','Invariato']
+function fields(line,sep){
+ const parts=[]
+ let i=0
+ while(i<=line.length){
+  let s=''
+  if(line[i]==='"'){
+   i++
+   while(true){
+    if(i>=line.length)throw Error('Virgolette non valide o campo su più righe.')
+    if(line[i++]==='"'){
+     if(line[i]!=='"')break
+     i++
+    }
+    s+=line[i-1]
+   }
+   if(i<line.length&&line[i]!==sep)throw Error('Separatore non valido.')
+  }else{
+   while(i<line.length&&line[i]!==sep)s+=line[i++]
+   if(s.includes('"'))throw Error('Virgolette non valide.')
+  }
+  parts.push(s.trim())
+  i++
+ }
+ return parts
+}
+function parse(text){
+ const lines=text.replace(/^\uFEFF/,'').split(/\r\n?|\n/)
+ for(const sep of [';',',','\t']){
+  let header
+  try{header=fields(lines[0].toLowerCase(),sep)}catch{continue}
+  const code=header.indexOf('codice'),price=header.indexOf('prezzo')
+  if(code<0||price<0)continue
+  if(header.lastIndexOf('codice')!==code||header.lastIndexOf('prezzo')!==price)throw Error('Intestazioni duplicate.')
+  const map=new Map()
+  for(let i=1;i<lines.length;i++){
+   if(!lines[i].trim())continue
+   const row=fields(lines[i],sep),key=row[code]
+   if(row.length!==header.length||!key||!/^\d{1,10}([.,]\d{1,2})?$/.test(row[price]))throw Error('Controlla codice, colonne e prezzo alla riga '+(i+1))
+   if(map.has(key))throw Error('Codice duplicato alla riga '+(i+1))
+   map.set(key,Math.round(Number(row[price].replace(',','.'))*100))
+  }
+  if(!map.size)throw Error('Listino vuoto.')
+  return map
+ }
+ throw Error('Servono le colonne Codice e Prezzo. Controlla il modello.')
+}
+const fmt=n=>(n/100).toFixed(2).replace('.',',')
+function compare(a,b){
+ return Array.from(new Set([...a.keys(),...b.keys()]),key=>{
+  const x=a.get(key),y=b.get(key),d=y-x
+  const kind=x===undefined?'Nuovo':y===undefined?'Assente':d>0?'Aumento':d<0?'Ribasso':'Invariato'
+  return [key,x===undefined?'':fmt(x),y===undefined?'':fmt(y),isNaN(d)?'':fmt(d),x&&!isNaN(d)?fmt(10000*d/x):'',kind]
+ })
+}
+let rows=[],visible=[]
+function render(){
+ visible=rows.filter(r=>!$('filter').selectedIndex||r[5]===$('filter').value)
+ $('body').replaceChildren()
+ for(const r of visible.slice(0,100)){
+  const tr=$('body').insertRow()
+  tr.dataset.kind=r[5]
+  for(const field of r)tr.insertCell().textContent=field||'—'
+ }
+ $('count').textContent=visible.length+' righe da esportare · Anteprima fino a 100. Percentuale non disponibile se il prezzo iniziale è zero o manca un prezzo.'
+ $('save').disabled=!visible.length
+}
+function show(a,b,demo){
+ rows=compare(a,b)
+ $('msg').textContent=(demo?'Esempio fittizio · ':'')+rows.length+' codici · '+rows.filter(r=>r[5]==='Aumento').length+' aumenti · '+rows.filter(r=>r[5]==='Ribasso').length+' ribassi'
+ $('filter').replaceChildren(...kinds.map((k,i)=>new Option(k+' ('+(i?rows.filter(r=>r[5]===k).length:rows.length)+')',k)))
+ $('report').hidden=false
+ render()
+}
+$('filter').onchange=render
+$('demo').onclick=()=>show(parse('Codice;Prezzo\nA01;10\nB02;20\nC03;5\nD04;7'),parse('Codice;Prezzo\nA01;11,20\nB02;18\nC03;5\nE05;8'),true)
+for(const id of ['old','fresh'])$(id).onchange=()=>{$('report').hidden=true;$('msg').textContent=''}
+$('run').onclick=async()=>{
+ $('report').hidden=true
+ const controls=['old','fresh','run','demo'].map($)
+ controls.forEach(c=>c.disabled=true)
+ try{
+  const lists=[]
+  for(const id of ['old','fresh']){
+   const file=$(id).files[0]
+   if(!file)throw Error('Seleziona entrambi i listini.')
+   if(file.size>5000000)throw Error('Limite di 5 MB per file.')
+   try{lists.push(parse(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())))}
+   catch(e){throw Error(file.name+' · '+e.message)}
+  }
+  show(...lists,false)
+ }catch(e){$('msg').textContent=e.message}
+ finally{controls.forEach(c=>c.disabled=false)}
+}
+$('save').onclick=()=>{
+ const link=document.createElement('a')
+ const csv=visible.map(row=>row.map((v,i)=>'"'+(!i&&/^[=+@\-＝＋－＠]/.test(v)?"'":'')+v.replaceAll('"','""')+'"').join(';')).join('\r\n')
+ link.href=URL.createObjectURL(new Blob(['\uFEFFCodice;Prima EUR;Ora EUR;Delta EUR;Delta %;Esito\r\n',csv],{type:'text/csv;charset=utf-8'}))
+ link.download='scarto.csv'
+ link.click()
+ setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+}
+</script></html>
